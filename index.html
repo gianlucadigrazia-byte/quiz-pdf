@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Quiz da PDF</title>
+<meta name="claude:search" content="Pagina per caricare un PDF di domande a risposta multipla con la risposta corretta evidenziata in giallo e trasformarlo in un quiz interattivo con punteggio. Si usa caricando il file nel browser; i dati restano sul dispositivo. Altri nomi: quiz da PDF, test interattivo, esercitazione con domande.">
+<style>
+  :root {
+    --bg: #f5f7fc; --card: #ffffff; --ink: #1c2333; --muted: #6b7388; --line: #e3e7f0;
+    --accent: #4f46e5; --accent-2: #0ea5e9; --accent-soft: #eef0ff;
+    --ok: #16a34a; --ok-bg: #e6f7ec; --ko: #dc2626; --ko-bg: #fdecec; --warn-bg: #fff6d6;
+    --shadow: 0 10px 30px rgba(28, 35, 51, .08);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1320; --card: #1a2030; --ink: #e8ebf5; --muted: #9aa3ba; --line: #2e3650;
+      --accent: #8b8cf8; --accent-2: #38bdf8; --accent-soft: #232a42;
+      --ok: #34d399; --ok-bg: #143323; --ko: #f87171; --ko-bg: #3a1d1d; --warn-bg: #3a3212;
+      --shadow: 0 10px 30px rgba(0, 0, 0, .35);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh;
+    padding: max(2rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
+             max(2rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+    font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; color: var(--ink);
+    background: var(--bg);
+    background-image: radial-gradient(1200px 500px at 50% -200px, var(--accent-soft), transparent);
+    background-repeat: no-repeat;
+  }
+  #status, #score, #quiz { max-width: 680px; margin-left: auto; margin-right: auto; }
+  h3, li, button { overflow-wrap: anywhere; }
+
+  /* Schermata iniziale */
+  .intro { max-width: 680px; margin: 0 auto 1.8rem; text-align: center; }
+  .intro h1 {
+    font-size: 2rem; margin: 0 0 .5rem; font-weight: 800; letter-spacing: -.02em;
+    background: linear-gradient(90deg, var(--accent), var(--accent-2));
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .intro p { color: var(--muted); line-height: 1.55; margin: 0 0 1.4rem; }
+  .drop {
+    display: block; border: 2px dashed var(--accent); border-radius: 18px; padding: 2rem 1.5rem;
+    background: var(--card); cursor: pointer; transition: background .15s, transform .15s;
+    box-shadow: var(--shadow);
+  }
+  .drop:hover { background: var(--accent-soft); transform: translateY(-2px); }
+  .drop span { display: block; font-weight: 700; font-size: 1.05rem; color: var(--accent); margin-bottom: .7rem; }
+  .drop input { font-size: 16px; color: var(--muted); max-width: 100%; } /* 16px evita lo zoom automatico di iOS */
+
+  #status { text-align: center; color: var(--muted); font-size: .9rem; }
+  #score {
+    position: sticky; top: 0; z-index: 1; text-align: center; padding: .7rem 0;
+    background: var(--bg); font-weight: 700; color: var(--accent); letter-spacing: .01em;
+  }
+
+  /* Card domanda */
+  section {
+    background: var(--card); border-radius: 18px; padding: 1.7rem;
+    box-shadow: var(--shadow);
+  }
+  .bar { height: 6px; background: var(--line); border-radius: 99px; overflow: hidden; margin: 0 0 1.2rem; }
+  .bar span {
+    display: block; height: 100%; border-radius: 99px;
+    background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width .3s ease;
+  }
+  h3 { font-size: 1.15rem; line-height: 1.5; font-weight: 650; margin: 0 0 1.2rem; }
+  .score-big {
+    font-size: 2.6rem; font-weight: 800; margin: .2rem 0 1rem; color: var(--accent);
+  }
+
+  /* Opzioni */
+  section > button:not(.next):not(.restart) {
+    display: flex; align-items: center; width: 100%; text-align: left; margin: .55rem 0; padding: .85rem 1rem;
+    border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink);
+    font: inherit; cursor: pointer; transition: border-color .15s, transform .1s, background .15s;
+  }
+  .letter {
+    display: inline-grid; place-items: center; flex: none; width: 1.8rem; height: 1.8rem;
+    margin-right: .8rem; border-radius: 50%; background: var(--accent-soft); color: var(--accent);
+    font-weight: 700; font-size: .95rem;
+  }
+  section > button:not(.next):not(.restart):hover:not(:disabled) {
+    border-color: var(--accent); transform: translateY(-1px);
+  }
+  section > button:disabled { cursor: default; }
+  section > button.ok { background: var(--ok-bg); border-color: var(--ok); }
+  section > button.ok .letter { background: var(--ok); color: #fff; }
+  section > button.ko { background: var(--ko-bg); border-color: var(--ko); }
+  section > button.ko .letter { background: var(--ko); color: #fff; }
+
+  /* Esito e pulsanti */
+  section > p.verdict { margin: 1rem 0 0; font-weight: 700; font-size: 1.05rem; color: var(--muted); }
+  section > p.verdict.good { color: var(--ok); }
+  section > p.verdict.bad { color: var(--ko); }
+  section > p.warn {
+    background: var(--warn-bg); color: var(--ink); padding: .7rem .9rem; border-radius: 10px;
+    font-weight: 600; margin: 0 0 1rem;
+  }
+  button.next, button.restart {
+    display: inline-block; width: auto; margin: 1.2rem .5rem 0 0; padding: .75rem 1.3rem;
+    border: none; border-radius: 12px; font: inherit; font-weight: 700; cursor: pointer;
+    background: linear-gradient(90deg, var(--accent), var(--accent-2)); color: #fff;
+    box-shadow: 0 6px 16px rgba(79, 70, 229, .25); transition: transform .1s;
+  }
+  button.next:hover, button.restart:hover { transform: translateY(-1px); }
+  button.restart { background: var(--accent-soft); color: var(--accent); box-shadow: none; }
+
+  section > p.summary-title { margin: 0 0 .4rem; color: var(--muted); font-weight: 600; }
+  section > p { margin: 1rem 0 .4rem; font-weight: 700; color: var(--muted); }
+  section ol { padding-left: 1.3rem; line-height: 1.55; margin: 0; }
+  section li { margin-bottom: .6rem; }
+
+  .reload-wrap { max-width: 680px; margin: 1.2rem auto; text-align: center; }
+  .reload-wrap button { display: inline-block; width: auto; }
+  [hidden] { display: none !important; }
+
+  @media (max-width: 600px) {
+    .intro h1 { font-size: 1.6rem; }
+    .intro p { font-size: .95rem; }
+    .drop { padding: 1.4rem 1rem; }
+    #score { font-size: .95rem; padding: .5rem 0; }
+    section { padding: 1.1rem; border-radius: 16px; }
+    h3 { font-size: 1.05rem; }
+    .score-big { font-size: 2.1rem; }
+    section > button:not(.next):not(.restart) { padding: .9rem .8rem; font-size: 1rem; }
+    button.next, button.restart, .reload-wrap button { display: block; width: 100%; margin-right: 0; text-align: center; }
+    section ol { font-size: .95rem; }
+  }
+</style>
+</head>
+<body>
+<header class="intro">
+  <h1>Quiz da PDF</h1>
+  <p>Carica il PDF con le domande: la risposta corretta deve essere evidenziata in giallo oppure spuntata.
+     Il file resta sul tuo dispositivo e non viene inviato a nessun server.</p>
+  <label class="drop">
+    <span>Scegli un PDF</span>
+    <input type="file" id="file" accept="application/pdf,.pdf">
+  </label>
+</header>
+<p id="status"></p>
+<div id="score"></div>
+<div id="quiz"></div>
+<div class="reload-wrap"><button id="reload" class="restart" hidden>Carica un altro PDF</button></div>
+
+<script type="module">
+// Build "legacy" di pdf.js: funziona anche sui Safari più vecchi
+import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4/legacy/build/pdf.min.mjs';
+pdfjsLib.GlobalWorkerOptions.workerSrc =
+  'https://cdn.jsdelivr.net/npm/pdfjs-dist@4/legacy/build/pdf.worker.min.mjs';
+
+const statusEl = document.getElementById('status');
+const scoreEl = document.getElementById('score');
+const quizEl = document.getElementById('quiz');
+const reloadBtn = document.getElementById('reload');
+const PROGRESS_KEY = 'quizProgress';
+reloadBtn.addEventListener('click', () => location.reload());
+
+let ok = 0;
+let answered = 0;
+let currentFile = '';
+let state = { all: [], list: [], index: 0, wrong: [] };
+
+document.getElementById('file').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  currentFile = file.name;
+  statusEl.textContent = 'Lettura del PDF…';
+  try {
+    const buf = await file.arrayBuffer();
+    // controllo: il file deve iniziare con "%PDF"
+    if (new TextDecoder().decode(buf.slice(0, 4)) !== '%PDF') {
+      throw new Error('Il file scelto non è un PDF valido');
+    }
+    const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+    const { valid, discarded } = await parsePdf(pdf);
+    discarded.forEach(q => console.warn(`Scartata (pag. ${q.page}): ${q.q}`));
+    statusEl.textContent = `${valid.length} domande trovate` +
+      (discarded.length ? `, ${discarded.length} scartate (dettagli in console)` : '') + '.';
+
+    // dopo il caricamento mostra solo le domande
+    document.querySelector('.intro').hidden = true;
+    statusEl.hidden = true;
+    scoreEl.hidden = true;
+    reloadBtn.hidden = false;
+
+    // riprende il quiz se c'è un progresso salvato per questo stesso file
+    const saved = loadProgress();
+    if (saved && saved.file === currentFile && saved.total === valid.length) {
+      state = {
+        all: valid,
+        list: valid,
+        index: saved.index,
+        wrong: saved.wrong.map(id => valid[id]).filter(Boolean),
+      };
+      ok = saved.ok;
+      answered = saved.answered;
+      showCurrent();
+    } else {
+      render(valid);
+    }
+  } catch (err) {
+    statusEl.textContent = 'Errore: ' + (err && err.message ? err.message : err);
+    console.error(err);
+  } finally {
+    e.target.value = ''; // permette di ricaricare lo stesso file
+  }
+});
+
+// Scorciatoie: A/B/C/D per rispondere, Invio per andare avanti
+document.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT') return;
+  const next = quizEl.querySelector('button.next');
+  if (e.key === 'Enter') {
+    if (e.target.tagName !== 'BUTTON' && next) next.click();
+    return;
+  }
+  const opts = [...quizEl.querySelectorAll('section > button:not(.next):not(.restart)')];
+  if (!opts.length || opts[0].disabled) return;
+  const idx = 'abcdefghi'.indexOf(e.key.toLowerCase());
+  if (idx >= 0 && opts[idx]) opts[idx].click();
+});
+
+const HEADER = /Set Domande|Docente|GIURISPRUDENZA|©/;
+
+async function parsePdf(pdf) {
+  const questions = [];
+  let current = null;
+  let lesson = null;
+
+  for (let n = 1; n <= pdf.numPages; n++) {
+    statusEl.textContent = `Analisi pagina ${n} / ${pdf.numPages}…`;
+    const page = await pdf.getPage(n);
+    // scala 1.5: meno memoria, importante sui telefoni
+    const viewport = page.getViewport({ scale: 1.5 });
+    const k = viewport.scale / 2; // fattore per le misure della casella
+
+    const canvas = document.createElement('canvas');
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    await page.render({ canvasContext: ctx, viewport }).promise;
+
+    const { items } = await page.getTextContent();
+    const boxes = items
+      .filter(it => it.str.trim())
+      .map(it => {
+        const m = pdfjsLib.Util.transform(viewport.transform, it.transform);
+        const h = Math.hypot(m[2], m[3]);
+        const w = it.width * viewport.scale;
+        return { str: it.str, x: m[4], y: m[5], w, h, hl: isYellow(ctx, m[4], m[5] - h, w, h) };
+      })
+      .sort((a, b) => a.y - b.y || a.x - b.x);
+
+    for (const line of groupLines(boxes)) {
+      const text = line.map(b => b.str).join(' ').replace(/\s+/g, ' ').trim();
+      if (HEADER.test(text)) continue;
+      const lessonMatch = text.match(/^Lezione\s+(\d+)/);
+      if (lessonMatch) { lesson = lessonMatch[1]; current = null; continue; }
+
+      const numbered = text.match(/^\d{2}\.\s*(.*)/);
+      if (numbered) {
+        const q = numbered[1];
+        current = { q, page: n, lesson, closed: /[:?]$/.test(q), options: [], answers: [], answer: null };
+        questions.push(current);
+        continue;
+      }
+      if (!current) continue;
+
+      if (!current.closed) { // testo della domanda su più righe
+        current.q += ' ' + text;
+        current.closed = /[:?]$/.test(text);
+        continue;
+      }
+
+      // riga di opzione
+      const key = String.fromCharCode(65 + current.options.length);
+      current.options.push({ key, text });
+
+      // corretta = testo evidenziato in giallo oppure casella spuntata
+      const yellow = line.filter(b => b.hl).length > line.length / 2;
+      const [first] = line;
+      const checked = isChecked(ctx, first.x - 26 * k, first.y - first.h, 20 * k, first.h);
+      if (yellow || checked) current.answers.push(key);
+    }
+    // libera la memoria della pagina prima della successiva
+    canvas.width = 0;
+    canvas.height = 0;
+    page.cleanup();
+  }
+
+  for (const q of questions) {
+    q.answer = q.answers[0] ?? null;
+    if (q.answers.length > 1) console.warn(`Più risposte corrette (pag. ${q.page}): ${q.q}`);
+  }
+  const valid = questions.filter(q => q.options.length && q.answer);
+  valid.forEach((q, i) => { q.id = i; });
+  const discarded = questions.filter(q => !(q.options.length && q.answer));
+  return { valid, discarded };
+}
+
+function groupLines(boxes) {
+  const lines = [];
+  for (const b of boxes) {
+    const last = lines[lines.length - 1]; // .at(-1) non è supportato da Safari < 15.4
+    if (last && Math.abs(last[0].y - b.y) < 3) last.push(b);
+    else lines.push([b]);
+  }
+  return lines.map(l => l.sort((a, b) => a.x - b.x));
+}
+
+// Giallo: R e G alti, B molto più basso (copre giallo pieno e pastello)
+function isYellow(ctx, x, y, w, h) {
+  if (w < 1 || h < 1) return false;
+  const { data } = ctx.getImageData(Math.floor(x), Math.floor(y), Math.ceil(w), Math.ceil(h));
+  let hits = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i], g = data[i + 1], b = data[i + 2];
+    if (r > 200 && g > 180 && r - b > 50 && g - b > 30) hits++;
+  }
+  return hits / (data.length / 4) > 0.4;
+}
+
+// Casella spuntata: l'interno della casella (x, y, w, h) contiene molti pixel scuri
+function isChecked(ctx, x, y, w, h) {
+  const m = 3; // margine per escludere il bordo della casella
+  const sw = Math.ceil(w - 2 * m), sh = Math.ceil(h - 2 * m);
+  if (sw < 3 || sh < 3) return false;
+  const { data } = ctx.getImageData(Math.floor(x + m), Math.floor(y + m), sw, sh);
+  let dark = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i] < 110 && data[i + 1] < 110 && data[i + 2] < 110) dark++;
+  }
+  return dark / (data.length / 4) > 0.12;
+}
+
+// Progresso salvato nel browser (solo per il giro principale, non per "ripeti sbagliate")
+function saveProgress() {
+  if (state.list !== state.all) return;
+  try {
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify({
+      file: currentFile,
+      total: state.all.length,
+      index: state.index,
+      ok,
+      answered,
+      wrong: state.wrong.map(q => q.id),
+    }));
+  } catch (_) { /* storage non disponibile: ignora */ }
+}
+
+function loadProgress() {
+  try {
+    return JSON.parse(localStorage.getItem(PROGRESS_KEY));
+  } catch (_) {
+    return null;
+  }
+}
+
+function clearProgress() {
+  try { localStorage.removeItem(PROGRESS_KEY); } catch (_) { /* ignora */ }
+}
+
+function render(questions) {
+  state = { all: questions, list: questions, index: 0, wrong: [] };
+  startRound(questions);
+}
+
+function startRound(list) {
+  state.list = list;
+  state.index = 0;
+  state.wrong = [];
+  ok = 0;
+  answered = 0;
+  showCurrent();
+}
+
+function showCurrent() {
+  const { list, index } = state;
+  if (index >= list.length) {
+    showSummary();
+    return;
+  }
+  updateScore(list.length);
+  saveProgress();
+
+  const item = list[index];
+  const card = document.createElement('section');
+
+  // barra di avanzamento
+  const bar = document.createElement('div');
+  bar.className = 'bar';
+  const fill = document.createElement('span');
+  fill.style.width = `${(index / list.length) * 100}%`;
+  bar.append(fill);
+
+  const h = document.createElement('h3');
+  h.textContent = `${item.lesson ? `Lez. ${item.lesson} · ` : ''}${index + 1} / ${list.length}. ${item.q}`;
+  const verdict = document.createElement('p');
+  verdict.className = 'verdict';
+
+  const parts = [bar, h];
+  if (item.answers.length > 1) {
+    const warn = document.createElement('p');
+    warn.className = 'warn';
+    warn.textContent = 'Attenzione: nel PDF risultano più opzioni evidenziate o spuntate. Controlla la domanda.';
+    parts.push(warn);
+  }
+
+  const buttons = item.options.map(opt => {
+    const btn = document.createElement('button');
+    const letter = document.createElement('span');
+    letter.className = 'letter';
+    letter.textContent = opt.key;
+    const label = document.createElement('span');
+    label.textContent = opt.text;
+    btn.append(letter, label);
+
+    btn.onclick = () => {
+      buttons.forEach(b => b.disabled = true);
+      answered++;
+      if (opt.key === item.answer) {
+        ok++;
+        btn.classList.add('ok');
+        verdict.textContent = 'Corretta ✔';
+        verdict.classList.add('good');
+      } else {
+        state.wrong.push(item);
+        btn.classList.add('ko');
+        buttons.forEach((b, j) => {
+          if (item.options[j].key === item.answer) b.classList.add('ok');
+        });
+        verdict.textContent = 'Sbagliata ✘';
+        verdict.classList.add('bad');
+      }
+      updateScore(list.length);
+      saveProgress();
+
+      const next = document.createElement('button');
+      next.className = 'next';
+      next.textContent = index + 1 < list.length ? 'Avanti →' : 'Vedi risultato';
+      next.onclick = () => { state.index++; showCurrent(); };
+      card.append(next);
+    };
+    return btn;
+  });
+
+  card.append(...parts, ...buttons, verdict);
+  quizEl.replaceChildren(card);
+}
+
+function showSummary() {
+  const total = state.list.length;
+  const pct = total ? Math.round((ok / total) * 100) : 0;
+  scoreEl.textContent = 'Quiz completato';
+  if (state.list === state.all) clearProgress();
+
+  const card = document.createElement('section');
+  const sub = document.createElement('p');
+  sub.className = 'summary-title';
+  sub.textContent = 'Il tuo risultato';
+  const h = document.createElement('h3');
+  h.className = 'score-big';
+  h.textContent = `${ok} / ${total}  (${pct}%)`;
+  card.append(sub, h);
+
+  if (state.wrong.length) {
+    const p = document.createElement('p');
+    p.textContent = `Risposte sbagliate (${state.wrong.length}):`;
+    const ol = document.createElement('ol');
+    state.wrong.forEach(item => {
+      const li = document.createElement('li');
+      const correct = item.options.find(o => o.key === item.answer);
+      li.textContent = `${item.q} → ${correct.key}) ${correct.text}`;
+      ol.append(li);
+    });
+    card.append(p, ol);
+
+    const again = document.createElement('button');
+    again.className = 'restart';
+    again.textContent = 'Ripeti solo le sbagliate';
+    again.onclick = () => startRound([...state.wrong]);
+    card.append(again);
+  }
+
+  const all = document.createElement('button');
+  all.className = 'restart';
+  all.textContent = 'Ricomincia tutto';
+  all.onclick = () => startRound(state.all);
+  card.append(all);
+
+  quizEl.replaceChildren(card);
+}
+
+function updateScore(total) {
+  scoreEl.textContent = `Corrette: ${ok} / ${answered} risposte (${total} domande)`;
+}
+</script>
+</body>
+</html>
