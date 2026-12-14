@@ -244,6 +244,7 @@ async function parsePdf(pdf) {
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     await page.render({ canvasContext: ctx, viewport }).promise;
 
+    const hlRects = await yellowRects(page);
     const { items } = await page.getTextContent();
     const boxes = items
       .filter(it => it.str.trim())
@@ -251,7 +252,7 @@ async function parsePdf(pdf) {
         const m = pdfjsLib.Util.transform(viewport.transform, it.transform);
         const h = Math.hypot(m[2], m[3]);
         const w = it.width * viewport.scale;
-        return { str: it.str, x: m[4], y: m[5], w, h, hl: isYellow(ctx, m[4], m[5] - h, w, h) };
+        return { str: it.str, x: m[4], y: m[5], w, h, hl: isYellowText(it, hlRects) };
       })
       .sort((a, b) => a.y - b.y || a.x - b.x);
 
@@ -312,16 +313,38 @@ function groupLines(boxes) {
   return lines.map(l => l.sort((a, b) => a.x - b.x));
 }
 
-// Giallo: R e G alti, B molto più basso (copre giallo pieno e pastello)
-function isYellow(ctx, x, y, w, h) {
-  if (w < 1 || h < 1) return false;
-  const { data } = ctx.getImageData(Math.floor(x), Math.floor(y), Math.ceil(w), Math.ceil(h));
-  let hits = 0;
-  for (let i = 0; i < data.length; i += 4) {
-    const r = data[i], g = data[i + 1], b = data[i + 2];
-    if (r > 200 && g > 180 && r - b > 50 && g - b > 30) hits++;
-  }
-  return hits / (data.length / 4) > 0.4;
+// Rettangoli gialli letti dal vettoriale del PDF (coordinate PDF, origine in basso)
+async function yellowRects(page) {
+  const { OPS } = pdfjsLib;
+  const argCount = { [OPS.moveTo]: 2, [OPS.lineTo]: 2, [OPS.curveTo]: 6, [OPS.curveTo2]: 4, [OPS.curveTo3]: 4, [OPS.rectangle]: 4, [OPS.closePath]: 0 };
+  const ol = await page.getOperatorList();
+  const rects = [];
+  let fill = null;
+  ol.fnArray.forEach((fn, i) => {
+    const a = ol.argsArray[i];
+    if (fn === OPS.setFillRGBColor) { fill = a; return; }
+    if (fn !== OPS.constructPath || !fill || !(fill[0] > 200 && fill[1] > 180 && fill[2] < 80)) return;
+    const [ops, pts] = a;
+    const xs = [], ys = [];
+    let k = 0;
+    for (const op of ops) {
+      const n = argCount[op] ?? 0;
+      if (op === OPS.rectangle) { const [x, y, w, h] = pts.slice(k, k + 4); xs.push(x, x + w); ys.push(y, y + h); }
+      else for (let j = 0; j < n; j += 2) { xs.push(pts[k + j]); ys.push(pts[k + j + 1]); }
+      k += n;
+    }
+    if (xs.length) rects.push({ x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) });
+  });
+  return rects;
+}
+
+// Testo evidenziato: un rettangolo giallo copre gran parte della sua altezza e della sua larghezza
+function isYellowText(it, rects) {
+  const x = it.transform[4], y = it.transform[5], w = it.width, h = it.height;
+  return rects.some(r => {
+    const overlapY = Math.min(r.y1, y + h) - Math.max(r.y0, y);
+    return overlapY > 0.5 * Math.min(h, r.y1 - r.y0) && x + w >= r.x0 && x <= r.x1;
+  });
 }
 
 // Casella spuntata: l'interno della casella (x, y, w, h) contiene molti pixel scuri
