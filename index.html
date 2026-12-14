@@ -436,11 +436,12 @@ function showCurrent() {
     parts.push(warn);
   }
 
-  const buttons = item.options.map(opt => {
+  const order = shuffle(item.options);
+  const buttons = order.map((opt, pos) => {
     const btn = document.createElement('button');
     const letter = document.createElement('span');
     letter.className = 'letter';
-    letter.textContent = opt.key;
+    letter.textContent = String.fromCharCode(65 + pos);
     const label = document.createElement('span');
     label.textContent = opt.text;
     btn.append(letter, label);
@@ -457,7 +458,7 @@ function showCurrent() {
         state.wrong.push(item);
         btn.classList.add('ko');
         buttons.forEach((b, j) => {
-          if (item.options[j].key === item.answer) b.classList.add('ok');
+          if (order[j].key === item.answer) b.classList.add('ok');
         });
         verdict.textContent = 'Sbagliata ✘';
         verdict.classList.add('bad');
@@ -519,6 +520,16 @@ function showSummary() {
   card.append(all);
 
   quizEl.replaceChildren(card);
+}
+
+// Mescola una copia delle opzioni; la correttezza resta legata alla chiave originale
+function shuffle(arr) {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
 }
 
 function updateScore(total) {
