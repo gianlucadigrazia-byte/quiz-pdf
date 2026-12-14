@@ -144,7 +144,7 @@
 <p id="status"></p>
 <div id="score"></div>
 <div id="quiz"></div>
-<div class="reload-wrap"><button id="reload" class="restart" hidden>Carica un altro PDF</button></div>
+<div class="reload-wrap"><button id="restart" class="restart" hidden>Ricomincia</button><button id="reload" class="restart" hidden>Nuovo file</button></div>
 
 <script type="module">
 // Build "legacy" di pdf.js: funziona anche sui Safari più vecchi
@@ -158,6 +158,8 @@ const quizEl = document.getElementById('quiz');
 const reloadBtn = document.getElementById('reload');
 const PROGRESS_KEY = 'quizProgress';
 reloadBtn.addEventListener('click', () => location.reload());
+const restartBtn = document.getElementById('restart');
+restartBtn.addEventListener('click', () => { if (state.all.length) startRound(state.all); });
 
 let ok = 0;
 let answered = 0;
@@ -186,6 +188,7 @@ document.getElementById('file').addEventListener('change', async (e) => {
     statusEl.hidden = true;
     scoreEl.hidden = true;
     reloadBtn.hidden = false;
+    restartBtn.hidden = false;
 
     // riprende il quiz se c'è un progresso salvato per questo stesso file
     const saved = loadProgress();
