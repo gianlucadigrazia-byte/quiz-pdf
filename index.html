@@ -168,7 +168,7 @@
 <div id="filters" class="reload-wrap" hidden><label>Lezione: <select id="lesson"></select></label> <button id="savejson" class="restart" hidden>Salva domande (.json)</button></div>
 <div id="quiz"></div>
 <div class="reload-wrap"><button id="restart" class="restart" hidden>Ricomincia</button><button id="reload" class="restart" hidden>Nuovo file</button></div>
-<p class="version">versione 2026-12-15 19:00</p>
+<p class="version">versione 2026-12-15 19:45</p>
 
 <script type="module">
 // Build "legacy" di pdf.js: funziona anche sui Safari più vecchi
@@ -280,7 +280,7 @@ document.addEventListener('keydown', (e) => {
 const HEADER = /Set Domande|Docente|GIURISPRUDENZA|©/i;
 
 async function parsePdf(pdf, needNumber = true) {
-  lastShift = null;
+  fontShift = {};
   const questions = [];
   let current = null;
   let lesson = null;
@@ -770,7 +770,9 @@ function exportResults(score, total) {
 // Su alcuni iPhone il testo arriva con le lettere spostate (es. "VMKIXXE" = "RIGETTA")
 // e gli spazi come caratteri di controllo. Trova lo spostamento giusto confrontando parole italiane comuni.
 const COMMON = new Set(['DI', 'LA', 'IL', 'CHE', 'DEL', 'DELLA', 'E', 'PER', 'IN', 'NON', 'CON', 'AL', 'DA',
-  'UN', 'UNA', 'LE', 'SI', 'DOMANDA', 'GIUDICE', 'LEZIONE', 'ALLA', 'DEI', 'NEL', 'SONO', 'IL', 'LO', 'GLI']);
+  'UN', 'UNA', 'LE', 'SI', 'DOMANDA', 'GIUDICE', 'LEZIONE', 'ALLA', 'DEI', 'NEL', 'SONO', 'IL', 'LO', 'GLI',
+  // parole latine e giuridiche, spesso in corsivo (font a parte)
+  'EX', 'BIS', 'TER', 'QUATER', 'ANTE', 'CAUSAM', 'PERICULUM', 'MORA', 'FUMUS', 'BONI', 'IURIS', 'ART', 'COMMA']);
 function shiftStr(s, k) {
   let out = '';
   for (let i = 0; i < s.length; i++) {
@@ -779,29 +781,44 @@ function shiftStr(s, k) {
   }
   return out;
 }
-let lastShift = null; // spostamento trovato nelle pagine precedenti (è lo stesso in tutto il PDF)
-function fixGarbled(items) {
-  const all = items.map(it => it.str).join(' ');
-  if (!all.length) return;
-  let ctrl = 0;
-  for (let i = 0; i < all.length; i++) if (all.charCodeAt(i) < 32) ctrl++;
-  if (ctrl / all.length < 0.02) return; // testo normale
+let fontShift = {}; // spostamento trovato per ogni font (resta uguale su tutte le pagine)
+function bestShift(all, prev) {
   let best = 0, bestScore = -1;
   for (let k = -40; k <= 40; k++) {
     const shifted = shiftStr(all, k);
-    const words = shifted.toUpperCase().split(/[^A-ZÀ-Ù]+/);
     let score = 0;
-    for (const w of words) if (COMMON.has(w)) score += 100;
+    for (const w of shifted.toUpperCase().split(/[^A-ZÀ-Ù]+/)) if (COMMON.has(w)) score += 100;
     // ogni carattere "normale" (lettere, cifre, punteggiatura comune) aggiunge punti
     score += (shifted.match(/[A-Za-zÀ-ÿ0-9 .,;:'’?()\-]/g) || []).length;
-    // a parità di parole, vince lo spostamento che dà numeri di domanda ("01.") e di lezione
+    // numeri di domanda ("01.") e lettere minuscole indicano lo spostamento giusto
     score += (shifted.match(/\b\d{2}\./g) || []).length * 10;
-    if (k === lastShift) score += 500 + all.length;
+    score += (shifted.match(/[a-zà-ù]/g) || []).length * 0.5;
+    if (k === prev) score += 500 + all.length;
     if (score > bestScore) { bestScore = score; best = k; }
   }
-  lastShift = best;
-  // il testo decodificato arriva tutto maiuscolo: lo porto in minuscolo (l'iniziale torna maiuscola in visualizzazione)
-  items.forEach(it => { it.str = shiftStr(it.str, best).toLowerCase(); });
+  return best;
+}
+// Su alcuni iPhone il testo arriva cifrato: lettere spostate (diverse per ogni font, es. normale e grassetto)
+// e spazi come caratteri di controllo. Decodifica ogni font per conto suo.
+function fixGarbled(items) {
+  const groups = {};
+  items.forEach(it => { (groups[it.fontName || ''] = groups[it.fontName || ''] || []).push(it); });
+  const isCtrl = t => { let c = 0; for (let i = 0; i < t.length; i++) if (t.charCodeAt(i) < 32) c++; return t.length && c / t.length >= 0.02; };
+  // pagina cifrata se lo è il testo intero o se lo erano le pagine precedenti
+  const pageGarbled = isCtrl(items.map(it => it.str).join(' ')) || Object.keys(fontShift).length > 0;
+  for (const font in groups) {
+    const list = groups[font];
+    // unisco con un carattere di controllo: diventa spazio dopo la decodifica, qualunque sia lo spostamento
+    const all = list.map(it => it.str).join('\u0003');
+    if (!all.replace(/[\u0000-\u0020]/g, '').length) continue;
+    if (!pageGarbled || (!isCtrl(list.map(it => it.str).join(' ')) && !(font in fontShift) && all.length > 40)) continue; // testo normale
+    const k = bestShift(all, fontShift[font]);
+    fontShift[font] = k;
+    const out = list.map(it => shiftStr(it.str, k));
+    // se il testo decodificato è tutto maiuscolo lo porto in minuscolo (l'iniziale torna maiuscola in visualizzazione)
+    const lower = !/[a-zà-ù]/.test(out.join(''));
+    list.forEach((it, i) => { it.str = lower ? out[i].toLowerCase() : out[i]; });
+  }
 }
 
 // Iniziale maiuscola
