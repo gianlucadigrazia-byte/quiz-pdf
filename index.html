@@ -168,7 +168,7 @@
 <div id="filters" class="reload-wrap" hidden><label>Lezione: <select id="lesson"></select></label> <button id="savejson" class="restart" hidden>Salva domande (.json)</button></div>
 <div id="quiz"></div>
 <div class="reload-wrap"><button id="restart" class="restart" hidden>Ricomincia</button><button id="reload" class="restart" hidden>Nuovo file</button></div>
-<p class="version">versione 2026-12-15 19:45</p>
+<p class="version">versione 2026-12-15 20:15</p>
 
 <script type="module">
 // Build "legacy" di pdf.js: funziona anche sui Safari più vecchi
@@ -212,7 +212,11 @@ document.getElementById('file').addEventListener('change', async (e) => {
     const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
     // primo tentativo con i numeri "NN." delle domande; se non trova nulla, riprova senza numeri
     let res = await parsePdf(pdf, true);
-    if (!res.valid.length) res = await parsePdf(pdf, false);
+    // pochi risultati: riprova riconoscendo le domande dal font (grassetto) invece che dai numeri
+    if (res.valid.length < 0.5 * res.read || !res.valid.length) {
+      const alt = await parsePdf(pdf, false, res.qFont);
+      if (alt.valid.length > res.valid.length) res = alt;
+    }
     const { valid, discarded, rectTotal, itemTotal, samples, read } = res;
     discarded.forEach(q => console.warn(`Scartata (pag. ${q.page}): ${q.q}`));
     statusEl.textContent = `${valid.length} domande trovate` +
@@ -279,7 +283,8 @@ document.addEventListener('keydown', (e) => {
 
 const HEADER = /Set Domande|Docente|GIURISPRUDENZA|©/i;
 
-async function parsePdf(pdf, needNumber = true) {
+async function parsePdf(pdf, needNumber = true, qFont = null) {
+  const endFont = {}; // font delle righe che finiscono con ':' o '?' (di solito le domande, in grassetto)
   fontShift = {};
   const questions = [];
   let current = null;
@@ -305,7 +310,7 @@ async function parsePdf(pdf, needNumber = true) {
         const m = pdfjsLib.Util.transform(viewport.transform, it.transform);
         const h = Math.hypot(m[2], m[3]);
         const w = it.width * viewport.scale;
-        return { str: it.str, x: m[4], y: m[5], w, h, hl: isYellowText(it, hlRects) };
+        return { str: it.str, font: it.fontName, x: m[4], y: m[5], w, h, hl: isYellowText(it, hlRects) };
       })
       .sort((a, b) => a.y - b.y || a.x - b.x);
 
@@ -316,9 +321,14 @@ async function parsePdf(pdf, needNumber = true) {
         return !(t.length === 1 && !/[A-Za-zÀ-ÿ0-9?:.,;!)]/.test(t));
       });
       const text = joinWords(shown);
+      // font principale della riga (quello del pezzo più largo)
+      const lineFont = shown.reduce((a, b) => (b.w > a.w ? b : a), shown[0] || { font: '' }).font;
+      if (/[:?]$/.test(text)) endFont[lineFont] = (endFont[lineFont] || 0) + 1;
       // diagnostica: prime 3 righe, poi le righe che sembrano domande o lezioni
       if (text && (samples.length < 3 || (samples.length < 6 && /^\d|^Lezione/.test(text)))) samples.push(text.slice(0, 80));
       if (!text || HEADER.test(text)) continue;
+      // riga illeggibile (poche lettere): la salto invece di trasformarla in un'opzione
+      if (text.length > 3 && (text.match(/[A-Za-zÀ-ÿ]/g) || []).length / text.replace(/\s/g, '').length < 0.6) continue;
       const lessonMatch = text.match(/^Lezione\s+(\d+)/i);
       if (lessonMatch) { lesson = lessonMatch[1]; current = null; continue; }
 
@@ -326,8 +336,12 @@ async function parsePdf(pdf, needNumber = true) {
       if (!needNumber) {
         const bullet = /^(\[\s?\]|[☐☑☒□■✓✔])/.test(text);
         const indentedOpt = current && current.boxed && line[0].x - current.x > 1.5 * line[0].h;
-        if (!bullet && (!current || (current.options.length && !indentedOpt))) {
-          if (current && !current.options.length) {
+        // se si conosce il font delle domande (grassetto) decide quello; altrimenti la posizione
+        const isQuestion = qFont
+          ? lineFont === qFont
+          : !bullet && (!current || (current.options.length && !indentedOpt));
+        if (isQuestion) {
+          if (current && !current.options.length && current.page === n) {
             current.q += ' ' + text; // domanda su più righe
           } else {
             current = { q: text, x: line[0].x, page: n, lesson, closed: true, boxed: false, options: [], answers: [], answer: null };
@@ -385,7 +399,9 @@ async function parsePdf(pdf, needNumber = true) {
   const valid = questions.filter(q => q.options.length && q.answer);
   valid.forEach((q, i) => { q.id = i; });
   const discarded = questions.filter(q => !(q.options.length && q.answer));
-  return { valid, discarded, rectTotal, itemTotal, samples, read: questions.length };
+  let bestFont = null;
+  for (const f in endFont) if (!bestFont || endFont[f] > endFont[bestFont]) bestFont = f;
+  return { valid, discarded, rectTotal, itemTotal, samples, read: questions.length, qFont: bestFont };
 }
 
 // Raggruppa i pezzi di testo sulla stessa riga; la tolleranza dipende dall'altezza del carattere
@@ -772,7 +788,9 @@ function exportResults(score, total) {
 const COMMON = new Set(['DI', 'LA', 'IL', 'CHE', 'DEL', 'DELLA', 'E', 'PER', 'IN', 'NON', 'CON', 'AL', 'DA',
   'UN', 'UNA', 'LE', 'SI', 'DOMANDA', 'GIUDICE', 'LEZIONE', 'ALLA', 'DEI', 'NEL', 'SONO', 'IL', 'LO', 'GLI',
   // parole latine e giuridiche, spesso in corsivo (font a parte)
-  'EX', 'BIS', 'TER', 'QUATER', 'ANTE', 'CAUSAM', 'PERICULUM', 'MORA', 'FUMUS', 'BONI', 'IURIS', 'ART', 'COMMA']);
+  'EX', 'BIS', 'TER', 'QUATER', 'ANTE', 'CAUSAM', 'PERICULUM', 'MORA', 'FUMUS', 'BONI', 'IURIS', 'ART', 'COMMA',
+  // intestazione e piè di pagina
+  'SET', 'DOMANDE', 'DIRITTO', 'DOCENTE', 'UNIVERSITÀ', 'TELEMATICA', 'DATA', 'STAMPA', 'CIVILE', 'PENALE']);
 function shiftStr(s, k) {
   let out = '';
   for (let i = 0; i < s.length; i++) {
