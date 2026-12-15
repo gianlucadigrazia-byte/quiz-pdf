@@ -250,12 +250,6 @@ async function parsePdf(pdf) {
     // scala 1.5: meno memoria, importante sui telefoni
     const viewport = page.getViewport({ scale: 1.5 });
 
-    const canvas = document.createElement('canvas');
-    canvas.width = viewport.width;
-    canvas.height = viewport.height;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    await page.render({ canvasContext: ctx, viewport }).promise;
-
     const hlRects = await yellowRects(page);
     rectTotal += hlRects.length;
     const { items } = await page.getTextContent();
@@ -276,45 +270,54 @@ async function parsePdf(pdf) {
         const t = b.str.trim();
         return !(t.length === 1 && !/[\p{L}\p{N}?:.,;!)]/u.test(t));
       });
-      const text = shown.map(b => b.str).join(' ').replace(/\s+/g, ' ').trim();
+      const text = joinWords(shown);
       if (samples.length < 3 && text) samples.push(text.slice(0, 80));
       if (!text || HEADER.test(text)) continue;
       const lessonMatch = text.match(/^Lezione\s+(\d+)/);
       if (lessonMatch) { lesson = lessonMatch[1]; current = null; continue; }
 
-      const numbered = text.match(/^\d{2}\.\s*(.*)/);
+      const numbered = text.match(/^\d{1,2}\s?\.\s*(.*)/);
       if (numbered) {
         const q = numbered[1];
-        current = { q, page: n, lesson, closed: /[:?]$/.test(q), options: [], answers: [], answer: null };
+        current = { q, x: line[0].x, page: n, lesson, closed: /[:?]$/.test(q), boxed: false, options: [], answers: [], answer: null };
         questions.push(current);
         continue;
       }
       if (!current) continue;
 
-      if (!current.closed) { // testo della domanda su più righe
+      // le opzioni sono rientrate rispetto alla domanda: chiude la domanda anche senza ":" o "?"
+      const indented = line[0].x - current.x > 1.5 * line[0].h;
+      if (!current.closed && !indented) { // testo della domanda su più righe
         current.q += ' ' + text;
         current.closed = /[:?]$/.test(text);
         continue;
       }
+      current.closed = true;
 
-      // riga di opzione
-      const key = String.fromCharCode(65 + current.options.length);
-      current.options.push({ key, text });
-
-      // corretta solo se TUTTO il testo dell'opzione è evidenziato (un segno giallo isolato non basta)
+      // riga di opzione: senza la casella ☐ o [ ] davanti al testo
+      const bullet = /^(\[\s?\]|[☐☑☒□■✓✔])/.test(text);
+      const clean = text.replace(/^(\[\s?\]|[☐☑☒□■✓✔])\s*/, '');
       const words = shown.filter(b => b.str.trim());
       const totW = words.reduce((s, b) => s + b.w, 0);
       const hlW = words.filter(b => b.hl).reduce((s, b) => s + b.w, 0);
-      const yellow = totW > 0 && hlW / totW > 0.8;
-      if (yellow) current.answers.push(key);
+      const last = current.options[current.options.length - 1];
+      if (last && current.boxed && !bullet) {
+        // se le opzioni hanno la casella, una riga senza casella è la prosecuzione dell'opzione
+        last.text += ' ' + clean;
+        last.totW += totW;
+        last.hlW += hlW;
+      } else {
+        if (!last) current.boxed = bullet;
+        current.options.push({ key: String.fromCharCode(65 + current.options.length), text: clean, totW, hlW });
+      }
     }
     // libera la memoria della pagina prima della successiva
-    canvas.width = 0;
-    canvas.height = 0;
     page.cleanup();
   }
 
   for (const q of questions) {
+    // corretta solo se TUTTO il testo dell'opzione è evidenziato (un segno giallo isolato non basta)
+    q.answers = q.options.filter(o => o.totW > 0 && o.hlW / o.totW > 0.8).map(o => o.key);
     q.answer = q.answers[0] ?? null;
     if (q.answers.length > 1) console.warn(`Più risposte corrette (pag. ${q.page}): ${q.q}`);
   }
@@ -324,14 +327,29 @@ async function parsePdf(pdf) {
   return { valid, discarded, rectTotal, itemTotal, samples, read: questions.length };
 }
 
+// Raggruppa i pezzi di testo sulla stessa riga; la tolleranza dipende dall'altezza del carattere
+// (i PDF salvati da Anteprima/Apple hanno spesso righe leggermente sfalsate)
 function groupLines(boxes) {
   const lines = [];
   for (const b of boxes) {
     const last = lines[lines.length - 1]; // .at(-1) non è supportato da Safari < 15.4
-    if (last && Math.abs(last[0].y - b.y) < 3) last.push(b);
+    if (last && Math.abs(last[0].y - b.y) < Math.max(3, 0.5 * b.h)) last.push(b);
     else lines.push([b]);
   }
   return lines.map(l => l.sort((a, b) => a.x - b.x));
+}
+
+// Unisce i pezzi di una riga: spazio solo se c'è un vero intervallo tra un pezzo e il successivo
+function joinWords(line) {
+  let s = '';
+  line.forEach((b, i) => {
+    if (i) {
+      const p = line[i - 1];
+      if (b.x - (p.x + p.w) > 0.15 * b.h) s += ' ';
+    }
+    s += b.str;
+  });
+  return s.replace(/\s+/g, ' ').trim();
 }
 
 // Rettangoli gialli letti dal vettoriale del PDF (coordinate PDF, origine in basso)
