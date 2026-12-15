@@ -178,10 +178,17 @@ document.getElementById('file').addEventListener('change', async (e) => {
       throw new Error('Il file scelto non è un PDF valido');
     }
     const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
-    const { valid, discarded } = await parsePdf(pdf);
+    const { valid, discarded, rectTotal, read } = await parsePdf(pdf);
     discarded.forEach(q => console.warn(`Scartata (pag. ${q.page}): ${q.q}`));
     statusEl.textContent = `${valid.length} domande trovate` +
       (discarded.length ? `, ${discarded.length} scartate (dettagli in console)` : '') + '.';
+    if (valid.length === 0) {
+      // nessuna domanda: mostra la diagnostica e resta sulla schermata iniziale
+      statusEl.textContent += ` Diagnostica: righe lette ${read}, rettangoli gialli ${rectTotal}, pagine ${pdf.numPages}.`;
+      statusEl.hidden = false;
+      reloadBtn.hidden = false;
+      return;
+    }
 
     // dopo il caricamento mostra solo le domande
     document.querySelector('.intro').hidden = true;
@@ -233,6 +240,7 @@ async function parsePdf(pdf) {
   const questions = [];
   let current = null;
   let lesson = null;
+  let rectTotal = 0;
 
   for (let n = 1; n <= pdf.numPages; n++) {
     statusEl.textContent = `Analisi pagina ${n} / ${pdf.numPages}…`;
@@ -248,6 +256,7 @@ async function parsePdf(pdf) {
     await page.render({ canvasContext: ctx, viewport }).promise;
 
     const hlRects = await yellowRects(page);
+    rectTotal += hlRects.length;
     const { items } = await page.getTextContent();
     const boxes = items
       .filter(it => it.str.trim())
@@ -311,7 +320,7 @@ async function parsePdf(pdf) {
   const valid = questions.filter(q => q.options.length && q.answer);
   valid.forEach((q, i) => { q.id = i; });
   const discarded = questions.filter(q => !(q.options.length && q.answer));
-  return { valid, discarded };
+  return { valid, discarded, rectTotal, read: questions.length };
 }
 
 function groupLines(boxes) {
