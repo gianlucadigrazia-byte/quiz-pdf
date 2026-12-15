@@ -357,6 +357,25 @@ async function yellowRects(page) {
     const x0 = Math.min(...xs), x1 = Math.max(...xs);
     if (xs.length && x1 - x0 >= 18) rects.push({ x0, x1, y0: Math.min(...ys), y1: Math.max(...ys) });
   });
+  // Evidenziazioni salvate come annotazioni (commenti del PDF, tipiche di Apple/Anteprima)
+  // Le icone di commento (subtype "Text") vengono ignorate
+  const annots = await page.getAnnotations();
+  for (const a of annots) {
+    if (a.subtype !== 'Highlight') continue;
+    const c = a.color;
+    if (c && !(c[0] > 200 && c[1] > 180 && c[2] < 120)) continue; // solo gialle
+    const q = a.quadPoints || [];
+    const shapes = q.length >= 8
+      ? Array.from({ length: Math.floor(q.length / 8) }, (_, i) => ({
+          xs: [q[i * 8], q[i * 8 + 2], q[i * 8 + 4], q[i * 8 + 6]],
+          ys: [q[i * 8 + 1], q[i * 8 + 3], q[i * 8 + 5], q[i * 8 + 7]],
+        }))
+      : [{ xs: [a.rect[0], a.rect[2]], ys: [a.rect[1], a.rect[3]] }];
+    for (const s of shapes) {
+      const x0 = Math.min(...s.xs), x1 = Math.max(...s.xs);
+      if (x1 - x0 >= 18) rects.push({ x0, x1, y0: Math.min(...s.ys), y1: Math.max(...s.ys) });
+    }
+  }
   return rects;
 }
 
