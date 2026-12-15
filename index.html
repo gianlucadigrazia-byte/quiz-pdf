@@ -260,8 +260,13 @@ async function parsePdf(pdf) {
       .sort((a, b) => a.y - b.y || a.x - b.x);
 
     for (const line of groupLines(boxes)) {
-      const text = line.map(b => b.str).join(' ').replace(/\s+/g, ' ').trim();
-      if (HEADER.test(text)) continue;
+      // scarta i segni isolati (es. "=") che non fanno parte del testo
+      const shown = line.filter(b => {
+        const t = b.str.trim();
+        return !(t.length === 1 && !/[\p{L}\p{N}?:.,;!)]/u.test(t));
+      });
+      const text = shown.map(b => b.str).join(' ').replace(/\s+/g, ' ').trim();
+      if (!text || HEADER.test(text)) continue;
       const lessonMatch = text.match(/^Lezione\s+(\d+)/);
       if (lessonMatch) { lesson = lessonMatch[1]; current = null; continue; }
 
@@ -284,8 +289,11 @@ async function parsePdf(pdf) {
       const key = String.fromCharCode(65 + current.options.length);
       current.options.push({ key, text });
 
-      // corretta = testo evidenziato in giallo oppure casella spuntata
-      const yellow = line.filter(b => b.hl).length > line.length / 2;
+      // corretta solo se TUTTO il testo dell'opzione è evidenziato (un segno giallo isolato non basta)
+      const words = shown.filter(b => b.str.trim());
+      const totW = words.reduce((s, b) => s + b.w, 0);
+      const hlW = words.filter(b => b.hl).reduce((s, b) => s + b.w, 0);
+      const yellow = totW > 0 && hlW / totW > 0.8;
       const [first] = line;
       const checked = isChecked(ctx, first.x - 26 * k, first.y - first.h, 20 * k, first.h);
       if (yellow || checked) current.answers.push(key);
@@ -336,7 +344,9 @@ async function yellowRects(page) {
       else for (let j = 0; j < n; j += 2) { xs.push(pts[k + j]); ys.push(pts[k + j + 1]); }
       k += n;
     }
-    if (xs.length) rects.push({ x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) });
+    // ignora le piccole icone gialle di nota (più strette di una parola)
+    const x0 = Math.min(...xs), x1 = Math.max(...xs);
+    if (xs.length && x1 - x0 >= 18) rects.push({ x0, x1, y0: Math.min(...ys), y1: Math.max(...ys) });
   });
   return rects;
 }
