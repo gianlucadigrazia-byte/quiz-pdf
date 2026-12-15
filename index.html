@@ -182,13 +182,22 @@ document.getElementById('file').addEventListener('change', async (e) => {
   currentFile = file.name;
   statusEl.textContent = 'Lettura del PDF…';
   try {
-    const buf = await file.arrayBuffer();
+    // file.arrayBuffer() manca nei Safari più vecchi: uso FileReader come ripiego
+    const buf = await (file.arrayBuffer ? file.arrayBuffer() : new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsArrayBuffer(file);
+    }));
     // controllo: il file deve iniziare con "%PDF"
     if (new TextDecoder().decode(buf.slice(0, 4)) !== '%PDF') {
       throw new Error('Il file scelto non è un PDF valido');
     }
     const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
-    const { valid, discarded, rectTotal, itemTotal, samples, read } = await parsePdf(pdf);
+    // primo tentativo con i numeri "NN." delle domande; se non trova nulla, riprova senza numeri
+    let res = await parsePdf(pdf, true);
+    if (!res.valid.length) res = await parsePdf(pdf, false);
+    const { valid, discarded, rectTotal, itemTotal, samples, read } = res;
     discarded.forEach(q => console.warn(`Scartata (pag. ${q.page}): ${q.q}`));
     statusEl.textContent = `${valid.length} domande trovate` +
       (discarded.length ? `, ${discarded.length} scartate (dettagli in console)` : '') + '.';
@@ -230,7 +239,8 @@ document.getElementById('file').addEventListener('change', async (e) => {
       render(valid);
     }
   } catch (err) {
-    statusEl.textContent = 'Errore: ' + (err && err.message ? err.message : err);
+    statusEl.hidden = false;
+    statusEl.textContent = 'Errore: ' + (err && err.message ? err.message : String(err));
     console.error(err);
   } finally {
     e.target.value = ''; // permette di ricaricare lo stesso file
@@ -253,7 +263,7 @@ document.addEventListener('keydown', (e) => {
 
 const HEADER = /Set Domande|Docente|GIURISPRUDENZA|©/;
 
-async function parsePdf(pdf) {
+async function parsePdf(pdf, needNumber = true) {
   const questions = [];
   let current = null;
   let lesson = null;
@@ -285,15 +295,31 @@ async function parsePdf(pdf) {
       // scarta i segni isolati (es. "=") che non fanno parte del testo
       const shown = line.filter(b => {
         const t = b.str.trim();
-        return !(t.length === 1 && !/[\p{L}\p{N}?:.,;!)]/u.test(t));
+        return !(t.length === 1 && !/[A-Za-zÀ-ÿ0-9?:.,;!)]/.test(t));
       });
       const text = joinWords(shown);
-      if (samples.length < 3 && text) samples.push(text.slice(0, 80));
+      // diagnostica: prime 3 righe, poi le righe che sembrano domande o lezioni
+      if (text && (samples.length < 3 || (samples.length < 6 && /^\d|^Lezione/.test(text)))) samples.push(text.slice(0, 80));
       if (!text || HEADER.test(text)) continue;
       const lessonMatch = text.match(/^Lezione\s+(\d+)/);
       if (lessonMatch) { lesson = lessonMatch[1]; current = null; continue; }
 
-      const numbered = text.match(/^\d{1,2}\s?\.\s*(.*)/);
+      // modalità di ripiego senza numeri: una riga non rientrata senza casella è la domanda
+      if (!needNumber) {
+        const bullet = /^(\[\s?\]|[☐☑☒□■✓✔])/.test(text);
+        const indentedOpt = current && current.boxed && line[0].x - current.x > 1.5 * line[0].h;
+        if (!bullet && (!current || (current.options.length && !indentedOpt))) {
+          if (current && !current.options.length) {
+            current.q += ' ' + text; // domanda su più righe
+          } else {
+            current = { q: text, x: line[0].x, page: n, lesson, closed: true, boxed: false, options: [], answers: [], answer: null };
+            questions.push(current);
+          }
+          continue;
+        }
+      }
+
+      const numbered = needNumber ? text.match(/^\d{1,2}\s?\.\s*(.*)/) : null;
       if (numbered) {
         const q = numbered[1];
         current = { q, x: line[0].x, page: n, lesson, closed: /[:?]$/.test(q), boxed: false, options: [], answers: [], answer: null };
@@ -335,7 +361,7 @@ async function parsePdf(pdf) {
   for (const q of questions) {
     // corretta solo se TUTTO il testo dell'opzione è evidenziato (un segno giallo isolato non basta)
     q.answers = q.options.filter(o => o.totW > 0 && o.hlW / o.totW > 0.8).map(o => o.key);
-    q.answer = q.answers[0] ?? null;
+    q.answer = q.answers.length ? q.answers[0] : null;
     if (q.answers.length > 1) console.warn(`Più risposte corrette (pag. ${q.page}): ${q.q}`);
   }
   const valid = questions.filter(q => q.options.length && q.answer);
@@ -384,7 +410,7 @@ async function yellowRects(page) {
     const xs = [], ys = [];
     let k = 0;
     for (const op of ops) {
-      const n = argCount[op] ?? 0;
+      const n = argCount[op] || 0;
       if (op === OPS.rectangle) { const [x, y, w, h] = pts.slice(k, k + 4); xs.push(x, x + w); ys.push(y, y + h); }
       else for (let j = 0; j < n; j += 2) { xs.push(pts[k + j]); ys.push(pts[k + j + 1]); }
       k += n;
@@ -544,8 +570,8 @@ function showCurrent() {
           item.answers = [opt.key];
           ok++;
           state.wrong = state.wrong.filter(q => q !== item);
-          btn.classList.replace('ko', 'ok');
           buttons.forEach(b => b.classList.remove('ok'));
+          btn.classList.remove('ko');
           btn.classList.add('ok');
           verdict.textContent = 'Corretta ✔ (risposta aggiornata)';
           verdict.className = 'verdict good';
@@ -560,7 +586,8 @@ function showCurrent() {
   });
 
   card.append(...parts, ...buttons, verdict);
-  quizEl.replaceChildren(card);
+  clearEl(quizEl);
+  quizEl.append(card);
 }
 
 function showSummary() {
@@ -609,7 +636,8 @@ function showSummary() {
   all.onclick = () => startRound(state.all);
   card.append(all);
 
-  quizEl.replaceChildren(card);
+  clearEl(quizEl);
+  quizEl.append(card);
 }
 
 // Mescola una copia delle opzioni; la correttezza resta legata alla chiave originale
@@ -626,7 +654,7 @@ function shuffle(arr) {
 function buildFilter(valid) {
   const sel = document.getElementById('lesson');
   const lessons = [...new Set(valid.map(q => q.lesson || ''))];
-  sel.replaceChildren();
+  clearEl(sel);
   const all = document.createElement('option');
   all.value = '';
   all.textContent = `Tutte le lezioni (${valid.length})`;
@@ -667,6 +695,11 @@ function exportResults(score, total) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+// Svuota un elemento (replaceChildren non esiste nei Safari più vecchi)
+function clearEl(el) {
+  while (el.firstChild) el.removeChild(el.firstChild);
 }
 
 function updateScore(total) {
