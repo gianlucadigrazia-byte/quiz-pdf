@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Quiz da PDF</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%234f46e5%27/%3E%3Ctext x=%2716%27 y=%2722%27 font-size=%2716%27 text-anchor=%27middle%27 fill=%27white%27 font-family=%27sans-serif%27 font-weight=%27bold%27%3EQ%3C/text%3E%3C/svg%3E">
 <meta name="claude:search" content="Pagina per caricare un PDF di domande a risposta multipla con la risposta corretta evidenziata in giallo e trasformarlo in un quiz interattivo con punteggio. Si usa caricando il file nel browser; i dati restano sul dispositivo. Altri nomi: quiz da PDF, test interattivo, esercitazione con domande.">
 <style>
   :root {
@@ -48,7 +49,21 @@
   }
   .drop:hover { background: var(--accent-soft); transform: translateY(-2px); }
   .drop span { display: block; font-weight: 700; font-size: 1.05rem; color: var(--accent); margin-bottom: .7rem; }
-  .drop input { font-size: 16px; color: var(--muted); max-width: 100%; } /* 16px evita lo zoom automatico di iOS */
+  /* input nascosto ma utilizzabile: tutta la card è il pulsante */
+  .drop { position: relative; }
+  .drop input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
+  .drop small { display: block; color: var(--muted); font-size: .88rem; }
+  .drop-icon { width: 44px; height: 44px; margin: 0 auto .6rem; display: block; fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .drop:focus-within { outline: 3px solid var(--accent-soft); outline-offset: 3px; }
+  .loading { max-width: 680px; margin: 1rem auto 0; }
+  .loading .bar { margin: 0; }
+  /* intestazione della domanda: lezione e numero separati dal testo */
+  .meta { display: flex; justify-content: space-between; align-items: center; gap: .5rem; margin: 0 0 .7rem; font-size: .85rem; font-weight: 600; color: var(--muted); }
+  .chip { background: var(--accent-soft); color: var(--accent); border-radius: 99px; padding: .2rem .65rem; }
+  .meta .count { white-space: nowrap; }
+  button.link { display: block; background: none; border: none; color: var(--muted); font: inherit; font-size: .88rem; text-decoration: underline; cursor: pointer; margin: .9rem 0 0; padding: .2rem 0; }
+  section li .ans { display: block; color: var(--ok); font-weight: 600; margin-top: .2rem; }
+  section li .ans::before { content: "✔ "; }
 
   #status { text-align: center; color: var(--muted); font-size: .9rem; }
   #score {
@@ -72,7 +87,7 @@
   }
 
   /* Opzioni */
-  section > button:not(.next):not(.restart) {
+  section > button:not(.next):not(.restart):not(.link) {
     display: flex; align-items: center; width: 100%; text-align: left; margin: .55rem 0; padding: .85rem 1rem;
     border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink);
     font: inherit; cursor: pointer; transition: border-color .15s, transform .1s, background .15s;
@@ -82,7 +97,7 @@
     margin-right: .8rem; border-radius: 50%; background: var(--accent-soft); color: var(--accent);
     font-weight: 700; font-size: .95rem;
   }
-  section > button:not(.next):not(.restart):hover:not(:disabled) {
+  section > button:not(.next):not(.restart):not(.link):hover:not(:disabled) {
     border-color: var(--accent); transform: translateY(-1px);
   }
   section > button:disabled { cursor: default; }
@@ -126,8 +141,8 @@
   .version { text-align: center; font-size: .72rem; color: var(--muted); opacity: .7; margin: 1.5rem 0 0; }
   #filters { display: flex; flex-wrap: wrap; gap: .6rem; justify-content: center; align-items: center; margin-bottom: 1rem; }
   #filters .restart { margin: 0; padding: .55rem 1rem; font-size: .9rem; }
-  section > button:not(.next):not(.restart) span:last-child { line-height: 1.4; }
-  section > button:not(.next):not(.restart):active:not(:disabled) { transform: scale(.99); }
+  section > button:not(.next):not(.restart):not(.link) span:last-child { line-height: 1.4; }
+  section > button:not(.next):not(.restart):not(.link):active:not(:disabled) { transform: scale(.99); }
   .verdict { display: flex; align-items: center; gap: .4rem; }
   .reload-wrap { max-width: 680px; margin: 1.2rem auto; text-align: center; }
   .reload-wrap button { display: inline-block; width: auto; }
@@ -141,7 +156,7 @@
     section { padding: 1.1rem; border-radius: 16px; }
     h3 { font-size: 1.05rem; }
     .score-big { font-size: 2.1rem; }
-    section > button:not(.next):not(.restart) { padding: .9rem .8rem; font-size: 1rem; }
+    section > button:not(.next):not(.restart):not(.link) { padding: .9rem .8rem; font-size: 1rem; }
     button.next, button.restart, .reload-wrap button { display: block; width: 100%; margin-right: 0; text-align: center; }
     #filters label, #filters select { width: 100%; }
     #filters select { margin: .4rem 0 0; }
@@ -155,20 +170,20 @@
   <p>Carica il PDF con le domande: la risposta corretta deve essere evidenziata tutta in giallo.
      Il file resta sul tuo dispositivo e non viene inviato a nessun server.</p>
   <label class="drop">
+    <svg class="drop-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M12 18v-6M9 15l3-3 3 3"/></svg>
     <span>Scegli un PDF</span>
+    <small>Tocca qui per selezionare il file</small>
     <input type="file" id="file" accept="application/pdf,.pdf">
   </label>
-  <label class="drop drop-alt">
-    <span>Oppure carica le domande salvate (.json)</span>
-    <input type="file" id="jsonfile" accept="application/json,.json">
-  </label>
+  <div class="loading" id="loading" hidden><div class="bar"><span id="loadbar"></span></div></div>
+
 </header>
 <p id="status"></p>
 <div id="score"></div>
-<div id="filters" class="reload-wrap" hidden><label>Lezione: <select id="lesson"></select></label> <button id="savejson" class="restart" hidden>Salva domande (.json)</button></div>
+<div id="filters" class="reload-wrap" hidden><label>Lezione: <select id="lesson"></select></label></div>
 <div id="quiz"></div>
 <div class="reload-wrap"><button id="restart" class="restart" hidden>Ricomincia</button><button id="reload" class="restart" hidden>Nuovo file</button></div>
-<p class="version">versione 2026-12-15 20:15</p>
+<p class="version">versione 2026-12-15 21:15</p>
 
 <script type="module">
 // Build "legacy" di pdf.js: funziona anche sui Safari più vecchi
@@ -263,6 +278,8 @@ document.getElementById('file').addEventListener('change', async (e) => {
     statusEl.textContent = 'Errore: ' + (err && err.message ? err.message : String(err));
     console.error(err);
   } finally {
+    const loading = document.getElementById('loading');
+    if (loading) loading.hidden = true;
     e.target.value = ''; // permette di ricaricare lo stesso file
   }
 });
@@ -275,7 +292,7 @@ document.addEventListener('keydown', (e) => {
     if (e.target.tagName !== 'BUTTON' && next) next.click();
     return;
   }
-  const opts = [...quizEl.querySelectorAll('section > button:not(.next):not(.restart)')];
+  const opts = [...quizEl.querySelectorAll('section > button:not(.next):not(.restart):not(.link)')];
   if (!opts.length || opts[0].disabled) return;
   const idx = 'abcdefghi'.indexOf(e.key.toLowerCase());
   if (idx >= 0 && opts[idx]) opts[idx].click();
@@ -286,6 +303,7 @@ const HEADER = /Set Domande|Docente|GIURISPRUDENZA|©/i;
 async function parsePdf(pdf, needNumber = true, qFont = null) {
   const endFont = {}; // font delle righe che finiscono con ':' o '?' (di solito le domande, in grassetto)
   fontShift = {};
+  let lessonCount = 0;
   const questions = [];
   let current = null;
   let lesson = null;
@@ -295,6 +313,11 @@ async function parsePdf(pdf, needNumber = true, qFont = null) {
 
   for (let n = 1; n <= pdf.numPages; n++) {
     statusEl.textContent = `Analisi pagina ${n} / ${pdf.numPages}…`;
+    const loading = document.getElementById('loading');
+    if (loading) {
+      loading.hidden = false;
+      document.getElementById('loadbar').style.width = `${(n / pdf.numPages) * 100}%`;
+    }
     const page = await pdf.getPage(n);
     // scala 1.5: meno memoria, importante sui telefoni
     const viewport = page.getViewport({ scale: 1.5 });
@@ -329,8 +352,14 @@ async function parsePdf(pdf, needNumber = true, qFont = null) {
       if (!text || HEADER.test(text)) continue;
       // riga illeggibile (poche lettere): la salto invece di trasformarla in un'opzione
       if (text.length > 3 && (text.match(/[A-Za-zÀ-ÿ]/g) || []).length / text.replace(/\s/g, '').length < 0.6) continue;
-      const lessonMatch = text.match(/^Lezione\s+(\d+)/i);
-      if (lessonMatch) { lesson = lessonMatch[1]; current = null; continue; }
+      // "Lezione 097": se il numero non si legge, conto le lezioni in ordine
+      const lessonMatch = text.match(/^Lezione\b\s*(\d+)?/i);
+      if (lessonMatch && text.length < 20) {
+        lessonCount++;
+        lesson = lessonMatch[1] || String(lessonCount);
+        current = null;
+        continue;
+      }
 
       // modalità di ripiego senza numeri: una riga non rientrata senza casella è la domanda
       if (!needNumber) {
@@ -344,7 +373,7 @@ async function parsePdf(pdf, needNumber = true, qFont = null) {
           if (current && !current.options.length && current.page === n) {
             current.q += ' ' + text; // domanda su più righe
           } else {
-            current = { q: text, x: line[0].x, page: n, lesson, closed: true, boxed: false, options: [], answers: [], answer: null };
+            current = { q: text.replace(/^[^A-Za-zÀ-ÿ]+/, ''), x: line[0].x, page: n, lesson, closed: true, boxed: false, options: [], answers: [], answer: null };
             questions.push(current);
           }
           continue;
@@ -546,11 +575,20 @@ function showCurrent() {
   bar.append(fill);
 
   const h = document.createElement('h3');
-  h.textContent = `${item.lesson ? `Lez. ${item.lesson} · ` : ''}${index + 1} / ${list.length}. ${cap(item.q)}`;
+  h.textContent = cap(item.q);
+  const meta = document.createElement('div');
+  meta.className = 'meta';
+  const chip = document.createElement('span');
+  chip.className = 'chip';
+  chip.textContent = item.lesson ? `Lezione ${item.lesson}` : 'Domanda';
+  const count = document.createElement('span');
+  count.className = 'count';
+  count.textContent = `${index + 1} / ${list.length} · ✔ ${ok}`;
+  meta.append(chip, count);
   const verdict = document.createElement('p');
   verdict.className = 'verdict';
 
-  const parts = [bar, h];
+  const parts = [bar, meta, h];
   if (item.answers.length > 1) {
     const warn = document.createElement('p');
     warn.className = 'warn';
@@ -597,7 +635,7 @@ function showCurrent() {
       // se la risposta data era giusta secondo l'utente, la segna corretta e corregge la chiave
       if (opt.key !== item.answer) {
         const fix = document.createElement('button');
-        fix.className = 'restart';
+        fix.className = 'link';
         fix.textContent = 'Era corretta la mia: segnala';
         fix.onclick = () => {
           item.answer = opt.key;
@@ -646,7 +684,11 @@ function showSummary() {
     state.wrong.forEach(item => {
       const li = document.createElement('li');
       const correct = item.options.find(o => o.key === item.answer);
-      li.textContent = `${cap(item.q)} → ${cap(correct.text)}`;
+      li.textContent = cap(item.q);
+      const ans = document.createElement('span');
+      ans.className = 'ans';
+      ans.textContent = cap(correct.text);
+      li.append(ans);
       ol.append(li);
     });
     card.append(p, ol);
@@ -703,59 +745,7 @@ function buildFilter(valid) {
     render(sel.value ? valid.filter(q => (q.lesson || '') === sel.value) : valid);
   };
   document.getElementById('filters').hidden = false;
-  const save = document.getElementById('savejson');
-  save.hidden = false;
-  save.onclick = () => exportJson(valid);
 }
-
-// Salva le domande già lette, così su iPhone si possono caricare senza rileggere il PDF
-function exportJson(list) {
-  const data = list.map(q => ({ lesson: q.lesson, q: q.q, options: q.options, answer: q.answer, answers: q.answers }));
-  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'domande-quiz.json';
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 2000);
-}
-
-function readText(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(reader.error);
-    reader.readAsText(file);
-  });
-}
-
-// Carica le domande da un file .json salvato in precedenza
-document.getElementById('jsonfile').addEventListener('change', async (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-  try {
-    const data = JSON.parse(await readText(file));
-    const ok = Array.isArray(data) && data.length > 0 &&
-      data.every(q => q && q.q && Array.isArray(q.options) && q.options.length && q.answer);
-    if (!ok) throw new Error('File domande non valido');
-    currentFile = file.name;
-    data.forEach((q, i) => { q.id = i; q.answers = q.answers || [q.answer]; });
-    allQuestions = data;
-    buildFilter(data);
-    document.querySelector('.intro').hidden = true;
-    statusEl.hidden = true;
-    scoreEl.hidden = true;
-    reloadBtn.hidden = false;
-    restartBtn.hidden = false;
-    render(data);
-  } catch (err) {
-    statusEl.hidden = false;
-    statusEl.textContent = 'Errore: ' + (err && err.message ? err.message : String(err));
-  } finally {
-    e.target.value = '';
-  }
-});
 
 // Esporta il risultato e le risposte sbagliate in un file di testo
 function exportResults(score, total) {
@@ -791,27 +781,33 @@ const COMMON = new Set(['DI', 'LA', 'IL', 'CHE', 'DEL', 'DELLA', 'E', 'PER', 'IN
   'EX', 'BIS', 'TER', 'QUATER', 'ANTE', 'CAUSAM', 'PERICULUM', 'MORA', 'FUMUS', 'BONI', 'IURIS', 'ART', 'COMMA',
   // intestazione e piè di pagina
   'SET', 'DOMANDE', 'DIRITTO', 'DOCENTE', 'UNIVERSITÀ', 'TELEMATICA', 'DATA', 'STAMPA', 'CIVILE', 'PENALE']);
-function shiftStr(s, k) {
+// Sposta ogni carattere di k. Anche spazi e punteggiatura sono spostati (sull'iPhone finiscono tra i
+// caratteri di controllo): se il risultato non è un carattere valido, mette "bad" (spazio nel testo finale)
+function shiftStr(s, k, bad) {
+  if (bad === undefined) bad = ' ';
   let out = '';
   for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    out += c < 32 ? ' ' : String.fromCharCode(c - k);
+    const d = s.charCodeAt(i) - k;
+    out += d >= 32 && d !== 127 && !(d > 127 && d < 160) ? String.fromCharCode(d) : bad;
   }
   return out;
 }
 let fontShift = {}; // spostamento trovato per ogni font (resta uguale su tutte le pagine)
-function bestShift(all, prev) {
+function bestShift(strs, prev) {
+  const len = strs.join('').length;
   let best = 0, bestScore = -1;
   for (let k = -40; k <= 40; k++) {
-    const shifted = shiftStr(all, k);
+    // per il punteggio i caratteri non validi restano un simbolo a parte (non contano come spazio)
+    const shifted = strs.map(t => shiftStr(t, k, '\uFFFD')).join(' ');
     let score = 0;
     for (const w of shifted.toUpperCase().split(/[^A-ZÀ-Ù]+/)) if (COMMON.has(w)) score += 100;
     // ogni carattere "normale" (lettere, cifre, punteggiatura comune) aggiunge punti
     score += (shifted.match(/[A-Za-zÀ-ÿ0-9 .,;:'’?()\-]/g) || []).length;
     // numeri di domanda ("01.") e lettere minuscole indicano lo spostamento giusto
     score += (shifted.match(/\b\d{2}\./g) || []).length * 10;
-    score += (shifted.match(/[a-zà-ù]/g) || []).length * 0.5;
-    if (k === prev) score += 500 + all.length;
+    // un testo italiano è quasi tutto minuscolo: le minuscole pesano molto (evita di scambiare maiuscole e punteggiatura)
+    score += (shifted.match(/[a-zà-ù]/g) || []).length * 3;
+    if (k === prev) score += 500 + len;
     if (score > bestScore) { bestScore = score; best = k; }
   }
   return best;
@@ -824,19 +820,29 @@ function fixGarbled(items) {
   const isCtrl = t => { let c = 0; for (let i = 0; i < t.length; i++) if (t.charCodeAt(i) < 32) c++; return t.length && c / t.length >= 0.02; };
   // pagina cifrata se lo è il testo intero o se lo erano le pagine precedenti
   const pageGarbled = isCtrl(items.map(it => it.str).join(' ')) || Object.keys(fontShift).length > 0;
-  for (const font in groups) {
+  // prima i font con più testo: il loro spostamento aiuta a decodificare i font con poche lettere
+  const order = Object.keys(groups).sort((a, b) =>
+    groups[b].reduce((n, it) => n + it.str.length, 0) - groups[a].reduce((n, it) => n + it.str.length, 0));
+  for (const font of order) {
     const list = groups[font];
-    // unisco con un carattere di controllo: diventa spazio dopo la decodifica, qualunque sia lo spostamento
-    const all = list.map(it => it.str).join('\u0003');
+    const all = list.map(it => it.str).join('');
     if (!all.replace(/[\u0000-\u0020]/g, '').length) continue;
     if (!pageGarbled || (!isCtrl(list.map(it => it.str).join(' ')) && !(font in fontShift) && all.length > 40)) continue; // testo normale
-    const k = bestShift(all, fontShift[font]);
+    const k = bestShift(list.map(it => it.str), fontShift[font]);
     fontShift[font] = k;
     const out = list.map(it => shiftStr(it.str, k));
     // se il testo decodificato è tutto maiuscolo lo porto in minuscolo (l'iniziale torna maiuscola in visualizzazione)
     const lower = !/[a-zà-ù]/.test(out.join(''));
-    list.forEach((it, i) => { it.str = lower ? out[i].toLowerCase() : out[i]; });
+    list.forEach((it, i) => { it.str = fixAccents(lower ? out[i].toLowerCase() : out[i]); });
   }
+}
+
+// Le lettere accentate non seguono lo spostamento e arrivano come simboli strani ("nullit¿"):
+// dopo una lettera di solito è "à" (nullità, università), da sola è "è" (verbo essere)
+function fixAccents(t) {
+  return t.replace(/[^\u0000-\u007E\u00C0-\u00FF\u00A9\u00AB\u00BB\u2013\u2014\u2018-\u201D]/g, (c, i, str) =>
+    (/[A-Za-zÀ-ÿ]/.test(str.charAt(i - 1)) ? 'à'
+      : (/^\s?$/.test(str.charAt(i - 1)) && /^\s?$/.test(str.charAt(i + 1)) ? 'è' : c)));
 }
 
 // Iniziale maiuscola
