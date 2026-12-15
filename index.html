@@ -113,6 +113,14 @@
   section ol { padding-left: 1.3rem; line-height: 1.55; margin: 0; }
   section li { margin-bottom: .6rem; }
 
+  #filters select {
+    font: inherit; font-size: 16px; padding: .5rem .7rem; margin-left: .4rem;
+    border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink);
+  }
+  #filters label { color: var(--muted); font-weight: 600; }
+  section { animation: rise .25s ease-out; }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  @media (prefers-reduced-motion: reduce) { section { animation: none; } }
   .reload-wrap { max-width: 680px; margin: 1.2rem auto; text-align: center; }
   .reload-wrap button { display: inline-block; width: auto; }
   [hidden] { display: none !important; }
@@ -143,6 +151,7 @@
 </header>
 <p id="status"></p>
 <div id="score"></div>
+<div id="filters" class="reload-wrap" hidden><label>Lezione: <select id="lesson"></select></label></div>
 <div id="quiz"></div>
 <div class="reload-wrap"><button id="restart" class="restart" hidden>Ricomincia</button><button id="reload" class="restart" hidden>Nuovo file</button></div>
 
@@ -165,6 +174,7 @@ let ok = 0;
 let answered = 0;
 let currentFile = '';
 let state = { all: [], list: [], index: 0, wrong: [] };
+let allQuestions = []; // elenco completo del file (il filtro per lezione non lo cambia)
 
 document.getElementById('file').addEventListener('change', async (e) => {
   const file = e.target.files[0];
@@ -197,9 +207,16 @@ document.getElementById('file').addEventListener('change', async (e) => {
     reloadBtn.hidden = false;
     restartBtn.hidden = false;
 
+    allQuestions = valid;
+    buildFilter(valid);
+
     // riprende il quiz se c'è un progresso salvato per questo stesso file
     const saved = loadProgress();
     if (saved && saved.file === currentFile && saved.total === valid.length) {
+      // ripristina anche le risposte corrette eventualmente corrette a mano
+      if (Array.isArray(saved.answers) && saved.answers.length === valid.length) {
+        valid.forEach((q, i) => { q.answer = saved.answers[i]; q.answers = q.answer ? [q.answer] : []; });
+      }
       state = {
         all: valid,
         list: valid,
@@ -409,7 +426,7 @@ function isYellowText(it, rects) {
 
 // Progresso salvato nel browser (solo per il giro principale, non per "ripeti sbagliate")
 function saveProgress() {
-  if (state.list !== state.all) return;
+  if (state.all !== allQuestions || state.list !== state.all) return;
   try {
     localStorage.setItem(PROGRESS_KEY, JSON.stringify({
       file: currentFile,
@@ -418,6 +435,7 @@ function saveProgress() {
       ok,
       answered,
       wrong: state.wrong.map(q => q.id),
+      answers: allQuestions.map(q => q.answer),
     }));
   } catch (_) { /* storage non disponibile: ignora */ }
 }
@@ -515,6 +533,28 @@ function showCurrent() {
       next.textContent = index + 1 < list.length ? 'Avanti →' : 'Vedi risultato';
       next.onclick = () => { state.index++; showCurrent(); };
       card.append(next);
+
+      // se la risposta data era giusta secondo l'utente, la segna corretta e corregge la chiave
+      if (opt.key !== item.answer) {
+        const fix = document.createElement('button');
+        fix.className = 'restart';
+        fix.textContent = 'Era corretta la mia: segnala';
+        fix.onclick = () => {
+          item.answer = opt.key;
+          item.answers = [opt.key];
+          ok++;
+          state.wrong = state.wrong.filter(q => q !== item);
+          btn.classList.replace('ko', 'ok');
+          buttons.forEach(b => b.classList.remove('ok'));
+          btn.classList.add('ok');
+          verdict.textContent = 'Corretta ✔ (risposta aggiornata)';
+          verdict.className = 'verdict good';
+          fix.remove();
+          updateScore(list.length);
+          saveProgress();
+        };
+        card.append(fix);
+      }
     };
     return btn;
   });
@@ -557,6 +597,12 @@ function showSummary() {
     card.append(again);
   }
 
+  const exp = document.createElement('button');
+  exp.className = 'restart';
+  exp.textContent = 'Esporta risultato (.txt)';
+  exp.onclick = () => exportResults(ok, total);
+  card.append(exp);
+
   const all = document.createElement('button');
   all.className = 'restart';
   all.textContent = 'Ricomincia tutto';
@@ -574,6 +620,53 @@ function shuffle(arr) {
     [a[i], a[j]] = [a[j], a[i]];
   }
   return a;
+}
+
+// Filtro per lezione: mostra solo le domande di una lezione
+function buildFilter(valid) {
+  const sel = document.getElementById('lesson');
+  const lessons = [...new Set(valid.map(q => q.lesson || ''))];
+  sel.replaceChildren();
+  const all = document.createElement('option');
+  all.value = '';
+  all.textContent = `Tutte le lezioni (${valid.length})`;
+  sel.append(all);
+  lessons.forEach(l => {
+    const o = document.createElement('option');
+    o.value = l;
+    o.textContent = `Lezione ${l} (${valid.filter(q => (q.lesson || '') === l).length})`;
+    sel.append(o);
+  });
+  sel.onchange = () => {
+    render(sel.value ? valid.filter(q => (q.lesson || '') === sel.value) : valid);
+  };
+  document.getElementById('filters').hidden = false;
+}
+
+// Esporta il risultato e le risposte sbagliate in un file di testo
+function exportResults(score, total) {
+  const pct = total ? Math.round((score / total) * 100) : 0;
+  const lines = [
+    `Quiz da PDF - risultato: ${score} / ${total} (${pct}%)`,
+    `File: ${currentFile}`,
+    `Data: ${new Date().toLocaleString('it-IT')}`,
+    '',
+  ];
+  if (state.wrong.length) {
+    lines.push('Risposte sbagliate:');
+    state.wrong.forEach(item => {
+      const c = item.options.find(o => o.key === item.answer);
+      lines.push(`- ${item.lesson ? `Lez. ${item.lesson} · ` : ''}${item.q} → ${c.key}) ${c.text}`);
+    });
+  }
+  const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'risultato-quiz.txt';
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
 function updateScore(total) {
