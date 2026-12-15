@@ -193,9 +193,8 @@ document.getElementById('file').addEventListener('change', async (e) => {
     if (new TextDecoder().decode(buf.slice(0, 4)) !== '%PDF') {
       throw new Error('Il file scelto non è un PDF valido');
     }
-    // disableFontFace: su iOS Safari il caricamento dei font del PDF può fallire; il testo non ha bisogno dei font
-    // isEvalSupported: false evita codice generato dinamicamente, non accettato da alcune configurazioni Safari
-    const pdf = await pdfjsLib.getDocument({ data: buf, disableFontFace: true, isEvalSupported: false, verbosity: 0 }).promise;
+    // Niente disableFontFace: senza i font del PDF su iPhone il testo esce spostato di alcune lettere
+    const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
     // primo tentativo con i numeri "NN." delle domande; se non trova nulla, riprova senza numeri
     let res = await parsePdf(pdf, true);
     if (!res.valid.length) res = await parsePdf(pdf, false);
