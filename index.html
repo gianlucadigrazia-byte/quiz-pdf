@@ -178,13 +178,13 @@ document.getElementById('file').addEventListener('change', async (e) => {
       throw new Error('Il file scelto non è un PDF valido');
     }
     const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
-    const { valid, discarded, rectTotal, read } = await parsePdf(pdf);
+    const { valid, discarded, rectTotal, itemTotal, samples, read } = await parsePdf(pdf);
     discarded.forEach(q => console.warn(`Scartata (pag. ${q.page}): ${q.q}`));
     statusEl.textContent = `${valid.length} domande trovate` +
       (discarded.length ? `, ${discarded.length} scartate (dettagli in console)` : '') + '.';
     if (valid.length === 0) {
       // nessuna domanda: mostra la diagnostica e resta sulla schermata iniziale
-      statusEl.textContent += ` Diagnostica: righe lette ${read}, rettangoli gialli ${rectTotal}, pagine ${pdf.numPages}.`;
+      statusEl.textContent += ` Diagnostica: domande lette ${read}, testi ${itemTotal}, rettangoli gialli ${rectTotal}, pagine ${pdf.numPages}. Esempio: "${samples.join(' | ')}"`;
       statusEl.hidden = false;
       reloadBtn.hidden = false;
       return;
@@ -241,6 +241,8 @@ async function parsePdf(pdf) {
   let current = null;
   let lesson = null;
   let rectTotal = 0;
+  let itemTotal = 0;
+  const samples = [];
 
   for (let n = 1; n <= pdf.numPages; n++) {
     statusEl.textContent = `Analisi pagina ${n} / ${pdf.numPages}…`;
@@ -258,6 +260,7 @@ async function parsePdf(pdf) {
     const hlRects = await yellowRects(page);
     rectTotal += hlRects.length;
     const { items } = await page.getTextContent();
+    itemTotal += items.length;
     const boxes = items
       .filter(it => it.str.trim())
       .map(it => {
@@ -275,6 +278,7 @@ async function parsePdf(pdf) {
         return !(t.length === 1 && !/[\p{L}\p{N}?:.,;!)]/u.test(t));
       });
       const text = shown.map(b => b.str).join(' ').replace(/\s+/g, ' ').trim();
+      if (samples.length < 3 && text) samples.push(text.slice(0, 80));
       if (!text || HEADER.test(text)) continue;
       const lessonMatch = text.match(/^Lezione\s+(\d+)/);
       if (lessonMatch) { lesson = lessonMatch[1]; current = null; continue; }
@@ -320,7 +324,7 @@ async function parsePdf(pdf) {
   const valid = questions.filter(q => q.options.length && q.answer);
   valid.forEach((q, i) => { q.id = i; });
   const discarded = questions.filter(q => !(q.options.length && q.answer));
-  return { valid, discarded, rectTotal, read: questions.length };
+  return { valid, discarded, rectTotal, itemTotal, samples, read: questions.length };
 }
 
 function groupLines(boxes) {
