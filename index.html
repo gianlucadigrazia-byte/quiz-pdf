@@ -134,7 +134,7 @@
 <body>
 <header class="intro">
   <h1>Quiz da PDF</h1>
-  <p>Carica il PDF con le domande: la risposta corretta deve essere evidenziata in giallo oppure spuntata.
+  <p>Carica il PDF con le domande: la risposta corretta deve essere evidenziata tutta in giallo.
      Il file resta sul tuo dispositivo e non viene inviato a nessun server.</p>
   <label class="drop">
     <span>Scegli un PDF</span>
@@ -249,7 +249,6 @@ async function parsePdf(pdf) {
     const page = await pdf.getPage(n);
     // scala 1.5: meno memoria, importante sui telefoni
     const viewport = page.getViewport({ scale: 1.5 });
-    const k = viewport.scale / 2; // fattore per le misure della casella
 
     const canvas = document.createElement('canvas');
     canvas.width = viewport.width;
@@ -307,9 +306,7 @@ async function parsePdf(pdf) {
       const totW = words.reduce((s, b) => s + b.w, 0);
       const hlW = words.filter(b => b.hl).reduce((s, b) => s + b.w, 0);
       const yellow = totW > 0 && hlW / totW > 0.8;
-      const [first] = line;
-      const checked = isChecked(ctx, first.x - 26 * k, first.y - first.h, 20 * k, first.h);
-      if (yellow || checked) current.answers.push(key);
+      if (yellow) current.answers.push(key);
     }
     // libera la memoria della pagina prima della successiva
     canvas.width = 0;
@@ -392,19 +389,6 @@ function isYellowText(it, rects) {
   });
 }
 
-// Casella spuntata: l'interno della casella (x, y, w, h) contiene molti pixel scuri
-function isChecked(ctx, x, y, w, h) {
-  const m = 3; // margine per escludere il bordo della casella
-  const sw = Math.ceil(w - 2 * m), sh = Math.ceil(h - 2 * m);
-  if (sw < 3 || sh < 3) return false;
-  const { data } = ctx.getImageData(Math.floor(x + m), Math.floor(y + m), sw, sh);
-  let dark = 0;
-  for (let i = 0; i < data.length; i += 4) {
-    if (data[i] < 110 && data[i + 1] < 110 && data[i + 2] < 110) dark++;
-  }
-  return dark / (data.length / 4) > 0.12;
-}
-
 // Progresso salvato nel browser (solo per il giro principale, non per "ripeti sbagliate")
 function saveProgress() {
   if (state.list !== state.all) return;
@@ -474,7 +458,7 @@ function showCurrent() {
   if (item.answers.length > 1) {
     const warn = document.createElement('p');
     warn.className = 'warn';
-    warn.textContent = 'Attenzione: nel PDF risultano più opzioni evidenziate o spuntate. Controlla la domanda.';
+    warn.textContent = 'Attenzione: nel PDF risultano più opzioni evidenziate in giallo. Controlla la domanda.';
     parts.push(warn);
   }
 
